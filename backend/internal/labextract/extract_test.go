@@ -431,3 +431,103 @@ func TestExtractedResultJSON(t *testing.T) {
 		t.Errorf("expected ALT, got %s", decoded.TestName)
 	}
 }
+
+func TestNormalizeDayFirstDate(t *testing.T) {
+	t.Parallel()
+
+	const fallback = "2026-01-01"
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "slash day first", raw: "02/12/2026", want: "2026-12-02"},
+		{name: "dash two digit year", raw: "2-12-26", want: "2026-12-02"},
+		{name: "dot day month swapped", raw: "12.02.2026", want: "2026-02-12"},
+		{name: "invalid day", raw: "31/02/2026", want: fallback},
+		{name: "invalid month", raw: "02/13/2026", want: fallback},
+		{name: "year first iso", raw: "2026-03-15", want: fallback},
+		{name: "year first slash", raw: "2026/03/15", want: fallback},
+		{name: "empty", raw: "", want: fallback},
+		{name: "whitespace only", raw: "   ", want: fallback},
+		{name: "text month", raw: "02 Des 2026", want: fallback},
+		{name: "padded whitespace", raw: "  02/12/2026  ", want: "2026-12-02"},
+		{name: "leap day valid", raw: "29/02/2024", want: "2024-02-29"},
+		{name: "leap day invalid", raw: "29/02/2025", want: fallback},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := NormalizeDayFirstDate(tc.raw, fallback); got != tc.want {
+				t.Errorf("NormalizeDayFirstDate(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNormalizeDayFirstDate_PreservesEmptyFallback(t *testing.T) {
+	t.Parallel()
+
+	if got := NormalizeDayFirstDate("not a date", ""); got != "" {
+		t.Errorf("expected empty fallback, got %q", got)
+	}
+}
+
+func TestParseExtractionResponse_PrefersDayFirstRawDate(t *testing.T) {
+	t.Parallel()
+
+	raw := `{
+		"extracted": [],
+		"report_date": "2026-02-12",
+		"report_date_raw": "02/12/2026",
+		"notes": ""
+	}`
+
+	_, _, reportDate, err := ParseExtractionResponse(raw)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if reportDate != "2026-12-02" {
+		t.Errorf("expected day-first report_date 2026-12-02, got %q", reportDate)
+	}
+}
+
+func TestParseExtractionResponse_FallsBackWhenRawDateUnusable(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{name: "raw absent", raw: `{"extracted":[],"report_date":"2026-03-15","notes":""}`},
+		{name: "raw year first", raw: `{"extracted":[],"report_date":"2026-03-15","report_date_raw":"2026-03-15","notes":""}`},
+		{name: "raw text month", raw: `{"extracted":[],"report_date":"2026-03-15","report_date_raw":"02 Des 2026","notes":""}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, _, reportDate, err := ParseExtractionResponse(tc.raw)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if reportDate != "2026-03-15" {
+				t.Errorf("expected fallback report_date 2026-03-15, got %q", reportDate)
+			}
+		})
+	}
+}
+
+func TestExtractionPrompt_MentionsDayFirstRawDate(t *testing.T) {
+	t.Parallel()
+
+	prompt := ExtractionPrompt()
+	if !strings.Contains(prompt, "report_date_raw") {
+		t.Error("prompt should mention report_date_raw field")
+	}
+	if !strings.Contains(prompt, "day first") && !strings.Contains(prompt, "day-first") {
+		t.Error("prompt should state that dates are day first")
+	}
+	if !strings.Contains(prompt, "02/12/2026") {
+		t.Error("prompt should include the 02/12/2026 example")
+	}
+}

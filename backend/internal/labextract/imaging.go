@@ -45,10 +45,16 @@ func ParseImagingSuggestion(raw string) (*ImagingSuggestion, error) {
 		return &ImagingSuggestion{}, nil
 	}
 
-	var s ImagingSuggestion
-	if err := json.Unmarshal([]byte(trimmed), &s); err != nil {
+	// study_date_raw stays internal: it only feeds day-first date normalization.
+	var payload struct {
+		ImagingSuggestion
+		StudyDateRaw string `json:"study_date_raw"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
 		return nil, fmt.Errorf("invalid JSON: %w", err)
 	}
+	s := payload.ImagingSuggestion
+	s.StudyDate = NormalizeDayFirstDate(payload.StudyDateRaw, s.StudyDate)
 	return &s, nil
 }
 
@@ -58,16 +64,20 @@ func ImagingExtractionPrompt() string {
 
 Return ONLY a JSON object (no markdown, no explanation) with these fields:
 - "study_type": The imaging modality. Use one of these canonical values when possible: "CT", "Ultrasound", "MRI", "X-ray", "HIDA". For other modalities, use the name as shown on the report. Empty string if unclear.
+- "study_date_raw": The study/exam/report date exactly as printed on the document, character for character (e.g. "02/12/2026"). Empty string if not visible.
 - "study_date": The study/exam/report date in YYYY-MM-DD format if visible. Empty string if not found.
 - "findings": A concise extraction of the radiologist's findings or impression text from the report (1-3 sentences). Empty string if not present or unreadable.
 - "notes": Optional free-text context (e.g., facility name, ordering physician). Empty string if nothing notable.
+
+Dates on Indonesian imaging reports are written day first (DD/MM/YYYY), so "02/12/2026" means 2 December 2026 (also "02-12-2026", "02.12.2026", "2/12/26"). Derive "study_date" using that day-first order.
 
 If the input is not a recognizable medical imaging report, return all fields as empty strings.
 
 Example output:
 {
   "study_type": "Ultrasound",
-  "study_date": "2026-04-15",
+  "study_date": "2026-12-02",
+  "study_date_raw": "02/12/2026",
   "findings": "Liver size at upper limit of normal. No focal lesions. Patent hepatic vasculature.",
   "notes": ""
 }`
