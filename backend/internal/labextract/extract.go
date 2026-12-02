@@ -99,11 +99,13 @@ func (s *Service) ExtractWithHints(ctx context.Context, images []ImageData, hint
 }
 
 // rawExtractionResponse is used for parsing the Claude API response which may be
-// an object with "extracted", "notes", and "report_date" fields.
+// an object with "extracted", "notes", "report_date", and "report_date_raw" fields.
+// report_date_raw stays internal: it only feeds day-first date normalization.
 type rawExtractionResponse struct {
-	Extracted  []ExtractedResult `json:"extracted"`
-	Notes      string            `json:"notes"`
-	ReportDate string            `json:"report_date"`
+	Extracted     []ExtractedResult `json:"extracted"`
+	Notes         string            `json:"notes"`
+	ReportDate    string            `json:"report_date"`
+	ReportDateRaw string            `json:"report_date_raw"`
 }
 
 // ParseExtractionResponse parses the raw JSON response from Claude into ExtractedResults,
@@ -129,7 +131,7 @@ func ParseExtractionResponse(raw string) ([]ExtractedResult, string, string, err
 		if err := json.Unmarshal([]byte(trimmed), &resp); err != nil {
 			return nil, "", "", fmt.Errorf("invalid JSON: %w", err)
 		}
-		return resp.Extracted, resp.Notes, resp.ReportDate, nil
+		return resp.Extracted, resp.Notes, NormalizeDayFirstDate(resp.ReportDateRaw, resp.ReportDate), nil
 	}
 
 	// Fall back to plain array format
@@ -212,8 +214,11 @@ Return ONLY a JSON object (no markdown, no explanation) with these fields:
   - "unit": The unit of measurement (e.g., "mg/dL", "U/L").
   - "normal_range": The reference/normal range if shown (e.g., "7-56"), or empty string if not available.
   - "confidence": Your confidence level in the extraction accuracy: "high", "medium", or "low".
+- "report_date_raw": The report or sample collection date exactly as printed on the document, character for character (e.g. "02/12/2026"). Empty string if not found.
 - "report_date": The sample collection or report date in YYYY-MM-DD format if found on the document. Empty string if not found.
 - "notes": Optional free-text context from the report (e.g., lab name, doctor notes). Empty string if nothing notable.
+
+Dates on Indonesian lab reports are written day first (DD/MM/YYYY), so "02/12/2026" means 2 December 2026 (also "02-12-2026", "02.12.2026", "2/12/26"). Derive "report_date" using that day-first order.
 
 If multiple pages show the same test, include all occurrences (deduplication happens downstream).
 
@@ -223,7 +228,8 @@ Example output:
     {"test_name": "ALT", "value": "45", "unit": "U/L", "normal_range": "7-56", "confidence": "high"},
     {"test_name": "total_bilirubin", "value": "1.2", "unit": "mg/dL", "normal_range": "0.1-1.2", "confidence": "high"}
   ],
-  "report_date": "2026-03-15",
+  "report_date": "2026-12-02",
+  "report_date_raw": "02/12/2026",
   "notes": ""
 }`
 }
